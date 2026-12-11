@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bellhaven CRM Sync — Review Queue</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-mark">BH</div>
+        <div>
+          <h1>Bellhaven CRM Reconciliation</h1>
+          <p class="subtitle">Human-in-the-loop review queue &middot; Nothing writes to CRM without approval</p>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <span id="last-sync-pill" class="meta-pill">Last sync: —</span>
+        <a id="crm-browser-link" class="btn btn-ghost" href="#" target="_blank" rel="noopener">Open CRM Browser &#8599;</a>
+        <button id="sync-btn" class="btn btn-primary">Re-run Sync (Read-Only)</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <section id="kpi-grid" class="kpi-grid"></section>
+
+    <section class="toolbar">
+      <div class="tabs" role="tablist">
+        <button class="tab active" data-tab="pending">Pending Review <span class="count" id="count-pending">0</span></button>
+        <button class="tab" data-tab="approved">Approved <span class="count" id="count-approved">0</span></button>
+        <button class="tab" data-tab="rejected">Rejected <span class="count" id="count-rejected">0</span></button>
+        <button class="tab" data-tab="clean">Clean Matches <span class="count" id="count-clean">0</span></button>
+        <button class="tab" data-tab="audit">Audit &amp; Sync Log</button>
+      </div>
+      <div id="filter-bar" class="filter-bar"></div>
+    </section>
+
+    <div id="toast-area" class="toast-area" aria-live="polite"></div>
+
+    <section id="content-area" class="content-area">
+      <div class="empty-state">Loading reconciliation state...</div>
+    </section>
+  </main>
+
+  <script src="/app.js" type="module"></script>
+</body>
+</html>

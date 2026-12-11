@@ -1,0 +1,16 @@
+{
+  "name": "bellhaven-crm-sync",
+  "version": "1.0.0",
+  "description": "Bellhaven Senior Living directory scraper, CRM reconciliation engine (with CHOW SOP & deduplication), and human-in-the-loop review app.",
+  "type": "module",
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "scripts": {
+    "sync": "node src/cli.js sync",
+    "status": "node src/cli.js status",
+    "review": "node src/server.js",
+    "start": "node src/server.js",
+    "test": "node --test test/*.test.js"
+  }
+}

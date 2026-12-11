@@ -1,0 +1,45 @@
+name: Daily Bellhaven CRM Reconciliation Sync
+
+on:
+  schedule:
+    # Run daily at 06:00 UTC (01:00 EST / 02:00 EDT)
+    - cron: '0 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  reconcile:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Restore decision state cache (idempotency across daily runs)
+        uses: actions/cache@v4
+        with:
+          path: data/store.json
+          key: bellhaven-sync-state-${{ github.run_id }}
+          restore-keys: |
+            bellhaven-sync-state-
+
+      - name: Run read-only scrape and reconciliation pipeline
+        env:
+          CRM_API_TOKEN: ${{ secrets.CRM_API_TOKEN }}
+          BELLHAVEN_BASE_URL: https://analyst-assessment-production.up.railway.app
+        run: |
+          npm run sync
+          npm run status
+
+      - name: Upload review queue artifact for human approval
+        uses: actions/upload-artifact@v4
+        with:
+          name: bellhaven-review-queue-${{ github.run_number }}
+          path: data/store.json
+          retention-days: 30
