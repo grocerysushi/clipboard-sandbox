@@ -65,6 +65,7 @@ export function createReviewServer(config = getConfig()) {
           crm_browser_url: config.crmBrowserBaseUrl,
           website_url: config.baseUrl,
           last_sync: state.last_sync,
+          scrape_health: state.scrape_health || null,
           sync_history: state.sync_history,
           bellhaven_parent: state.bellhaven_parent,
           stats: state.stats,

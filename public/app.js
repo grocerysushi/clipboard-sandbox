@@ -6,6 +6,7 @@ const CATEGORY_META = {
   CREATE_ACCOUNT: { label: 'New Account', badge: 'badge-create' },
   UPDATE_FIELDS: { label: 'Rebrand / Address Fix', badge: 'badge-update' },
   ORPHAN_MISSING_FROM_SITE: { label: 'Missing from Site', badge: 'badge-orphan' },
+  SYNC_ADMINISTRATOR: { label: 'Administrator Sync', badge: 'badge-contact' },
   MINOR_NAME_UPDATE: { label: 'Minor Name Cleanup', badge: 'badge-minor' },
 };
 
@@ -48,6 +49,15 @@ async function fetchState() {
 }
 
 function renderKpis() {
+  const cbEl = el('circuit-breaker-banner');
+  if (cbEl) {
+    if (appState.scrape_health?.tripped) {
+      cbEl.innerHTML = `<div class="circuit-banner">&#9888; SCRAPE CIRCUIT BREAKER TRIPPED: ${esc(appState.scrape_health.reason)}</div>`;
+    } else {
+      cbEl.innerHTML = '';
+    }
+  }
+
   const proposals = appState.proposals || [];
   const pending = proposals.filter((p) => p.status === 'pending');
   const approved = proposals.filter((p) => p.status === 'approved');
@@ -229,9 +239,7 @@ function renderProposalCard(p) {
     `;
   } else {
     const apiResults = p.decision?.api_results || [];
-    const createdOrUpdatedIds = apiResults
-      .map((r) => r.account_id)
-      .filter(Boolean)
+    const createdOrUpdatedIds = [...new Set(apiResults.map((r) => r.account_id).filter(Boolean))]
       .map((id) => `<a class="btn btn-link" href="${crmAccountLink(id)}" target="_blank" rel="noopener">Open ${esc(id)} in CRM &#8599;</a>`)
       .join(' ');
     footerHtml = `
@@ -384,7 +392,7 @@ function render() {
         if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
 
         if (action === 'approve') {
-          const ids = (data.api_results || []).map((r) => r.account_id).filter(Boolean);
+          const ids = [...new Set((data.api_results || []).map((r) => r.account_id).filter(Boolean))];
           const links = ids
             .map((id) => `<a class="btn btn-link" href="${crmAccountLink(id)}" target="_blank" rel="noopener">Verify ${esc(id)} in CRM &#8599;</a>`)
             .join(' ');

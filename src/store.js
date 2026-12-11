@@ -5,6 +5,8 @@ function emptyStore() {
   return {
     version: 1,
     last_sync: null,
+    last_healthy_location_count: null,
+    scrape_health: null,
     sync_history: [],
     bellhaven_parent: null,
     stats: null,
@@ -44,7 +46,7 @@ export class StateStore {
    * - Pending proposals that still match keep their first_seen_at timestamp.
    * - Pending proposals that no longer apply (e.g., fixed manually in CRM) are marked 'superseded'.
    */
-  recordSyncRun({ scrapeResult, reconciliation }) {
+  recordSyncRun({ scrapeResult, reconciliation, scrapeHealth = null }) {
     const state = this.load();
     const now = new Date().toISOString();
     const seenFingerprints = new Set();
@@ -97,6 +99,7 @@ export class StateStore {
 
     const runSummary = {
       run_at: now,
+      operator_id: scrapeResult.operator_id || 'bellhaven',
       pages_crawled: scrapeResult.pages_crawled.length,
       website_locations: scrapeResult.location_count,
       crm_accounts_total: reconciliation.stats.crm_accounts_total,
@@ -106,9 +109,14 @@ export class StateStore {
       unchanged_pending: unchangedPending,
       skipped_already_decided: skippedDecided,
       superseded_pending: supersededCount,
+      circuit_breaker_tripped: Boolean(scrapeHealth?.tripped),
     };
 
     state.last_sync = runSummary;
+    state.scrape_health = scrapeHealth;
+    if (!scrapeHealth?.tripped && scrapeResult.location_count > 0) {
+      state.last_healthy_location_count = scrapeResult.location_count;
+    }
     state.sync_history.unshift(runSummary);
     state.sync_history = state.sync_history.slice(0, 30);
     state.bellhaven_parent = reconciliation.bellhaven_parent;

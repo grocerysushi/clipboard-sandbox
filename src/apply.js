@@ -55,6 +55,23 @@ export async function applyProposal(proposal, crmClient, { reviewerNote = '' } =
         account_id: op.account_id,
         response: updated,
       });
+    } else if (op.type === 'PATCH_CONTACT') {
+      const updated = await crmClient.updateContact(op.contact_id, { ...op.payload });
+      results.push({
+        operation: 'PATCH_CONTACT',
+        contact_id: op.contact_id,
+        account_id: op.account_id || updated?.account_id || null,
+        response: updated,
+      });
+    } else if (op.type === 'CREATE_CONTACT') {
+      const created = await crmClient.createContact({ ...op.payload });
+      const createdContactId = created?.contact_id || created?.data?.contact_id || null;
+      results.push({
+        operation: 'CREATE_CONTACT',
+        contact_id: createdContactId,
+        account_id: op.payload.account_id || null,
+        response: created,
+      });
     } else {
       throw new Error(`Unknown operation type: ${op.type}`);
     }

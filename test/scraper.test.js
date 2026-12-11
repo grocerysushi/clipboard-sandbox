@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { parseCommunityDetailHtml, scrapeBellhavenLocations } from '../src/scraper.js';
+import {
+  evaluateScrapeHealth,
+  listOperatorAdapters,
+  parseCommunityDetailHtml,
+  registerOperatorAdapter,
+  scrapeBellhavenLocations,
+  scrapeOperator,
+} from '../src/scraper.js';
 
 test('parseCommunityDetailHtml extracts structured fields and care badges', () => {
   const html = `
@@ -49,4 +56,43 @@ test('scrapeBellhavenLocations discovers communities linked only on homepage plu
     res.locations.map((l) => l.slug),
     ['findlay', 'erie', 'akron']
   );
+});
+
+test('multi-operator adapter registry supports custom operator scrapers', async () => {
+  registerOperatorAdapter({
+    id: 'mock-operator',
+    name: 'Mock Senior Care',
+    parentPattern: /mock senior/i,
+    async scrape() {
+      return {
+        operator_id: 'mock-operator',
+        operator_name: 'Mock Senior Care',
+        scraped_at: '2026-12-11T00:00:00.000Z',
+        pages_crawled: ['/locations.json'],
+        location_count: 1,
+        locations: [],
+      };
+    },
+  });
+
+  const list = listOperatorAdapters();
+  assert.ok(list.some((op) => op.id === 'bellhaven'));
+  assert.ok(list.some((op) => op.id === 'mock-operator'));
+  const result = await scrapeOperator('mock-operator', 'https://mock.test');
+  assert.equal(result.operator_id, 'mock-operator');
+  assert.equal(result.location_count, 1);
+});
+
+test('evaluateScrapeHealth trips circuit breaker on >20% drop or 0 locations', () => {
+  const zeroCheck = evaluateScrapeHealth({ currentCount: 0, previousCount: 35 });
+  assert.equal(zeroCheck.tripped, true);
+
+  const dropCheck = evaluateScrapeHealth({ currentCount: 20, previousCount: 35, maxDropRatio: 0.2 });
+  assert.equal(dropCheck.tripped, true);
+
+  const healthyCheck = evaluateScrapeHealth({ currentCount: 34, previousCount: 35, maxDropRatio: 0.2 });
+  assert.equal(healthyCheck.tripped, false);
+
+  const forcedCheck = evaluateScrapeHealth({ currentCount: 20, previousCount: 35, forceOrphans: true });
+  assert.equal(forcedCheck.tripped, false);
 });

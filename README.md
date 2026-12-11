@@ -33,14 +33,14 @@ Requires **Node.js 18+** (no `npm install` needed — uses only Node.js built-in
 
 ```
 src/
-├── scraper.js     # Crawls /, /about, and paginated /communities?page=N + all detail pages
+├── scraper.js     # Multi-operator adapter registry + Bellhaven crawler + scrape-count circuit breaker
 ├── normalize.js   # USPS street/directional standardization, PO Box detection, name & care mapping
 ├── crmClient.js   # Paginated read/write client for /api/v1/accounts and /api/v1/contacts
-├── matcher.js     # Multi-stage matching, survivor selection, CHOW SOP, orphan/divestiture detection
-├── store.js       # Atomic JSON state store with fingerprint-based decision memory (idempotent re-runs)
-├── apply.js       # Approval-only CRM writer (enforces atomic 2-step CHOW create + link)
-├── sync.js        # Read-only sync orchestrator
-├── cli.js         # CLI entrypoint (`npm run sync`, `npm run status`)
+├── matcher.js     # Multi-stage matching, survivor selection, CHOW SOP, orphan/divestiture & Administrator contact sync
+├── store.js       # Atomic JSON state store with fingerprint-based decision memory & healthy baseline tracking
+├── apply.js       # Approval-only CRM writer (enforces atomic 2-step CHOW create + link & contact turnover)
+├── sync.js        # Read-only sync orchestrator with circuit-breaker enforcement
+├── cli.js         # CLI entrypoint (`npm run sync`, `npm run status`, `node src/cli.js operators`)
 └── server.js      # Local review web app (`npm run review`)
 public/
 ├── index.html     # Review queue UI (KPIs, filters, side-by-side evidence, diff table, payload preview)
@@ -58,9 +58,11 @@ public/
 
 Reconciling healthcare facilities by name alone is notoriously error-prone because acquisitions rebrand facilities while unrelated operators often share generic names (e.g., *Amberly Manor*). The pipeline therefore uses a **physical-address-first, multi-stage matching strategy** backed by contact and phone corroboration:
 
-1. **Complete Site Discovery (`src/scraper.js`)**
+1. **Multi-Operator Scraper Adapters & Circuit Breaker (`src/scraper.js`)**
+   - Plug-in operator registry (`registerOperatorAdapter`, `scrapeOperator`, `listOperatorAdapters`) with `bellhaven` registered out of the box.
    - Crawls `/`, `/about`, and all paginated `/communities?page=N` pages to collect every `/communities/<slug>` link.
    - **Key catch:** The homepage announces *Bellhaven Meadows of Findlay* in a banner, even though it does not appear in the 34-location paginated `/communities` listing — crawling from `/` captures all **35 communities**.
+   - **Scrape-Count Circuit Breaker (`evaluateScrapeHealth`):** Compares each run's location count against the last healthy baseline; if volume drops >20% or hits 0 (e.g., due to a site redesign or partial outage), automatically halts orphan detection (`skipOrphans: true`) and raises a prominent alert banner in the Review UI so a broken scrape never triggers mass false removals.
    - Extracts name, street, city, state, ZIP, care offerings (mapped to CRM `care_type`), administrator, and phone from each detail page.
 
 2. **Multi-Stage Entity Resolution (`src/matcher.js`)**
@@ -83,7 +85,11 @@ Reconciling healthcare facilities by name alone is notoriously error-prone becau
    - **Outbound divestiture CHOW (*Bellhaven of Sandusky*):** No longer on Bellhaven's website, while *Millstone Care of Sandusky* (`Millstone Health Partners`) is active at the exact same address (`2715 Columbus Ave`). Because *Bellhaven of Sandusky* has `$130,000` revenue and `$5,200` outstanding AR, the pipeline preserves the Bellhaven record and proposes linking `chow_current_account` to the Millstone account.
    - **Unexplained website removals (*Alliance*, *Coldwater*):** Active under Bellhaven with no website listing and no acquiring operator record in CRM → flagged `status = "Needs Review"` with an explanatory note rather than assuming closure.
 
-5. **Daily Operation & Re-Run Safety**
+5. **Administrator Contact Reconciliation (`SYNC_ADMINISTRATOR`)**
+   - Compares each scraped facility's `Administrator` against active `/api/v1/contacts` records for the matched CRM account.
+   - Surfaces both **leadership turnover** (e.g., *Lima*, *Saline*, *Wooster*, *Sycamore Ridge* — deactivating the departed Administrator via `PATCH /api/v1/contacts/{id}` with `is_active: false` and adding the incoming Administrator via `POST /api/v1/contacts`) and **missing Administrator contacts** as reviewable proposals.
+
+6. **Daily Operation & Re-Run Safety**
    - `.github/workflows/daily-sync.yml` runs `npm run sync` daily at 06:00 UTC (read-only).
    - Every proposal has a deterministic SHA-256 `fingerprint`. `StateStore` skips any proposal whose fingerprint was already `approved` or `rejected`.
    - Furthermore, the matcher excludes `Inactive`, `duplicate_of_account`, and `chow_current_account`-linked records from active matching, ensuring post-CHOW re-runs never falsely flag preserved billing accounts as duplicates or orphans.
@@ -103,7 +109,6 @@ Reconciling healthcare facilities by name alone is notoriously error-prone becau
 
 ### 3. What I Would Build Next
 
-1. **Multi-operator scraper framework:** Generalize the scraper into operator plugins (HTML, Sitemap, CMS JSON APIs, Playwright fallback for JS-rendered directories) with schema validation and scrape-anomaly circuit breakers (e.g., abort orphan detection if scraped count drops >20% due to a broken selector).
-2. **CMS / NPI / State Licensure enrichment:** Cross-reference Medicare CMS Provider Data (CCN / Provider ID) and state LTC licensing feeds to confirm real CHOW dates, detect closures vs. sales for *Needs Review* accounts (*Alliance*, *Coldwater*), and verify bed counts/care types.
-3. **Contact & Administrator sync:** Reconcile scraped Administrators against `/api/v1/contacts` (flagging administrator turnover such as *Lima*, *Saline*, *Wooster*, and *Sycamore Ridge* as separate contact-update proposals).
-4. **PostgreSQL backing + Slack/Email digest notifications:** Replace the local JSON store with Postgres (with row-level locking, multi-reviewer auth, and optimistic concurrency checks against CRM `updated_at` before applying patches) and send a daily Slack summary when new proposals enter the queue.
+1. **CMS / NPI / State Licensure Enrichment:** Cross-reference Medicare CMS Provider Data (CCN / Provider ID) and state LTC licensing feeds to confirm real CHOW dates, resolve *Needs Review* accounts (*Alliance*, *Coldwater*) into confirmed closures vs. sales, and verify bed counts/care types.
+2. **PostgreSQL Backing + Optimistic Locking + Slack Digests:** Replace the local JSON store with Postgres (row-level locking, multi-reviewer auth, optimistic concurrency checks against CRM `updated_at` before applying patches) and send a daily Slack summary when new proposals enter the queue or a circuit breaker trips.
+3. **Headless Browser / API Operator Adapters:** Extend the operator adapter registry with Playwright/JSON-API adapters for JS-rendered directories and automated selector-drift monitoring.

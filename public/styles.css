@@ -335,7 +335,20 @@ body {
 .badge-create { background: var(--green-bg); color: var(--green); }
 .badge-update { background: #e0f2fe; color: #0369a1; }
 .badge-minor { background: #f3f4f6; color: #4b5563; }
+.badge-contact { background: #ccfbf1; color: #0f766e; }
 .badge-orphan { background: var(--red-bg); color: var(--red); }
+
+.circuit-banner {
+  background: var(--red-bg);
+  color: #7f1d1d;
+  border: 1px solid var(--red-border);
+  border-left: 5px solid var(--red);
+  border-radius: var(--radius);
+  padding: 12px 16px;
+  margin-bottom: 16px;
+  font-size: 13.5px;
+  font-weight: 600;
+}
 
 .chow-banner {
   padding: 10px 18px;

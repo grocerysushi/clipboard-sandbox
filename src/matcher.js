@@ -170,12 +170,19 @@ function buildEvidenceSignals(loc, acc, contacts, matchMethod) {
   return signals;
 }
 
-export function reconcile({ locations, accounts, contacts = [] }) {
+export function reconcile({
+  locations,
+  accounts,
+  contacts = [],
+  parentPattern = /bellhaven/i,
+  skipOrphans = false,
+  reconcileContacts = true,
+}) {
   const bellhavenParent = accounts.find(
-    (a) => isParentAccount(a) && /bellhaven/i.test(a.name || '')
+    (a) => isParentAccount(a) && parentPattern.test(a.name || '')
   );
   if (!bellhavenParent) {
-    throw new Error('Could not locate Bellhaven Senior Living (Parent Account) in CRM accounts.');
+    throw new Error(`Could not locate operator Parent Account matching ${parentPattern} in CRM accounts.`);
   }
 
   const contactsByAccount = new Map();
@@ -364,6 +371,108 @@ export function reconcile({ locations, accounts, contacts = [] }) {
     const ar = Number(survivor.outstanding_ar || 0);
     const chowRequired = wrongParent && rev > 0 && ar > 0;
     const baseSignals = buildEvidenceSignals(loc, survivor, survivorContacts, matchMethod);
+
+    // Reconcile Administrator contact against /api/v1/contacts (leadership turnover & missing admin)
+    if (reconcileContacts && !chowRequired && loc.administrator) {
+      const targetAdminNorm = normalizePersonName(loc.administrator);
+      const activeContacts = survivorContacts.filter((c) => c.is_active !== false);
+      const activeAdmins = activeContacts.filter((c) => /administrator/i.test(c.title || ''));
+      const alreadyActiveMatch = activeContacts.some(
+        (c) => normalizePersonName(c.name) === targetAdminNorm
+      );
+
+      if (!alreadyActiveMatch) {
+        const inactiveMatch = survivorContacts.find(
+          (c) => c.is_active === false && normalizePersonName(c.name) === targetAdminNorm
+        );
+        const outgoingAdmins = activeAdmins.filter(
+          (c) => normalizePersonName(c.name) !== targetAdminNorm
+        );
+        const isTurnover = outgoingAdmins.length > 0;
+
+        const ops = [];
+        const contactDiffs = [];
+        const contactSignals = [
+          `Bellhaven website lists Administrator: "${loc.administrator}" (${loc.url})`,
+        ];
+
+        for (const oldAdmin of outgoingAdmins) {
+          ops.push({
+            type: 'PATCH_CONTACT',
+            contact_id: oldAdmin.contact_id,
+            account_id: survivor.account_id,
+            payload: { is_active: false },
+          });
+          contactDiffs.push({
+            field: `contact.${oldAdmin.contact_id} (${oldAdmin.name})`,
+            before: 'Administrator (Active)',
+            after: 'Inactive (departed)',
+          });
+          contactSignals.push(
+            `CRM currently lists outgoing Administrator "${oldAdmin.name}" (${oldAdmin.contact_id}) — deactivate to prevent outreach to departed leader`
+          );
+        }
+
+        if (inactiveMatch) {
+          ops.push({
+            type: 'PATCH_CONTACT',
+            contact_id: inactiveMatch.contact_id,
+            account_id: survivor.account_id,
+            payload: { is_active: true, title: 'Administrator', phone: loc.phone || inactiveMatch.phone || '' },
+          });
+          contactDiffs.push({
+            field: `contact.${inactiveMatch.contact_id} (${inactiveMatch.name})`,
+            before: 'Inactive',
+            after: 'Administrator (Active)',
+          });
+        } else {
+          ops.push({
+            type: 'CREATE_CONTACT',
+            payload: {
+              account_id: survivor.account_id,
+              name: loc.administrator,
+              title: 'Administrator',
+              email: '',
+              phone: loc.phone || '',
+              is_active: true,
+            },
+          });
+          contactDiffs.push({
+            field: 'new_contact',
+            before: isTurnover ? outgoingAdmins.map((a) => a.name).join(', ') : '(no active Administrator)',
+            after: `${loc.administrator} (Administrator)`,
+          });
+        }
+
+        proposals.push({
+          fingerprint: makeFingerprint([
+            'SYNC_ADMINISTRATOR',
+            survivor.account_id,
+            targetAdminNorm,
+            outgoingAdmins.map((a) => a.contact_id).sort(),
+          ]),
+          category: 'SYNC_ADMINISTRATOR',
+          severity: isTurnover ? 'medium' : 'low',
+          confidence: 'High',
+          title: isTurnover
+            ? `Administrator turnover: ${loc.name}`
+            : `Add Administrator contact: ${loc.name}`,
+          summary: isTurnover
+            ? `Replace outgoing Administrator ${outgoingAdmins.map((a) => a.name).join(', ')} with ${loc.administrator}.`
+            : `No active Administrator in CRM — add ${loc.administrator} from website directory.`,
+          location: loc,
+          target_account: buildAccountSnapshot(survivor, survivorContacts),
+          evidence: contactSignals,
+          chow_check: {
+            applicable: false,
+            triggered: false,
+            reason: 'Contact-level update; account parent unchanged.',
+          },
+          field_diffs: contactDiffs,
+          operations: ops,
+        });
+      }
+    }
 
     // CASE 3: Wrong parent + Revenue > 0 AND Outstanding AR > 0 -> CHOW_TRANSFER (Mandatory SOP!)
     if (chowRequired) {
@@ -565,14 +674,17 @@ export function reconcile({ locations, accounts, contacts = [] }) {
     });
   }
 
-  // CASE 7: Orphan CRM accounts under Bellhaven that NO LONGER appear on the website
-  const bellhavenChildren = accounts.filter(
-    (a) =>
-      a.parent_id === bellhavenParent.account_id &&
-      a.status === 'Active' &&
-      !a.duplicate_of_account &&
-      !a.chow_current_account
-  );
+  // CASE 7: Orphan CRM accounts under operator parent that NO LONGER appear on the website
+  // Halted automatically if the scrape-count circuit breaker tripped!
+  const bellhavenChildren = skipOrphans
+    ? []
+    : accounts.filter(
+        (a) =>
+          a.parent_id === bellhavenParent.account_id &&
+          a.status === 'Active' &&
+          !a.duplicate_of_account &&
+          !a.chow_current_account
+      );
 
   for (const acc of bellhavenChildren) {
     if (matchedAccountIds.has(acc.account_id)) continue;
@@ -681,7 +793,8 @@ export function reconcile({ locations, accounts, contacts = [] }) {
     CREATE_ACCOUNT: 5,
     UPDATE_FIELDS: 6,
     ORPHAN_MISSING_FROM_SITE: 7,
-    MINOR_NAME_UPDATE: 8,
+    SYNC_ADMINISTRATOR: 8,
+    MINOR_NAME_UPDATE: 9,
   };
   proposals.sort((a, b) => (priority[a.category] || 99) - (priority[b.category] || 99) || a.title.localeCompare(b.title));
 
@@ -690,6 +803,7 @@ export function reconcile({ locations, accounts, contacts = [] }) {
       account_id: bellhavenParent.account_id,
       name: bellhavenParent.name,
     },
+    orphans_skipped_by_circuit_breaker: skipOrphans,
     stats: {
       website_locations: locations.length,
       crm_accounts_total: accounts.length,

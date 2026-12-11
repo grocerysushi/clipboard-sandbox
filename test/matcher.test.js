@@ -145,7 +145,7 @@ test('CHOW SOP: rev > 0 and AR > 0 creates new account and preserves old parent,
   const recAfter = reconcile({
     locations: [loc],
     accounts: [BH_PARENT, CT_PARENT, oldAcc, createdRecords[0]],
-    contacts: [],
+    contacts: [{ contact_id: 'C_1', account_id: 'ACC_NEW_MAR', name: 'Jane Doe', title: 'Administrator', is_active: true }],
   });
   assert.equal(recAfter.proposals.length, 0);
   assert.equal(recAfter.clean_matches.length, 1);
@@ -174,7 +174,7 @@ test('Direct re-parent allowed when revenue > 0 but outstanding_ar == 0', () => 
     outstanding_ar: 0,
   });
 
-  const rec = reconcile({ locations: [loc], accounts: [BH_PARENT, CT_PARENT, acc], contacts: [] });
+  const rec = reconcile({ locations: [loc], accounts: [BH_PARENT, CT_PARENT, acc], contacts: [], reconcileContacts: false });
   assert.equal(rec.proposals.length, 1);
   assert.equal(rec.proposals[0].category, 'REPARENT_ACCOUNT');
   assert.equal(rec.proposals[0].chow_check.triggered, false);
@@ -267,7 +267,7 @@ test('StateStore idempotency: rejected and approved proposals are never re-propo
 
   const loc = makeLoc({ name: 'Bellhaven at Sycamore Ridge' });
   const acc = makeAcc({ name: 'Bellhaven of Sycamore Ridge' });
-  const rec = reconcile({ locations: [loc], accounts: [BH_PARENT, acc], contacts: [] });
+  const rec = reconcile({ locations: [loc], accounts: [BH_PARENT, acc], contacts: [], reconcileContacts: false });
   const scrapeResult = { pages_crawled: ['/'], location_count: 1 };
 
   const run1 = store.recordSyncRun({ scrapeResult, reconciliation: rec });
@@ -282,4 +282,84 @@ test('StateStore idempotency: rejected and approved proposals are never re-propo
   assert.equal(run2.state.proposals[fp].status, 'rejected');
 
   fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+
+test('Circuit breaker halts orphan detection when skipOrphans is true', () => {
+  const orphanAcc = makeAcc({
+    account_id: 'ACC_ORPHAN',
+    name: 'Bellhaven of Coldwater',
+    parent_id: 'PARENT_BH',
+  });
+  const recTripped = reconcile({
+    locations: [],
+    accounts: [BH_PARENT, orphanAcc],
+    contacts: [],
+    skipOrphans: true,
+  });
+  assert.equal(recTripped.orphans_skipped_by_circuit_breaker, true);
+  assert.equal(recTripped.proposals.length, 0);
+
+  const recNormal = reconcile({
+    locations: [],
+    accounts: [BH_PARENT, orphanAcc],
+    contacts: [],
+    skipOrphans: false,
+  });
+  assert.equal(recNormal.proposals.length, 1);
+  assert.equal(recNormal.proposals[0].category, 'ORPHAN_MISSING_FROM_SITE');
+});
+
+test('Administrator contact reconciliation catches leadership turnover and is clean after approval', async () => {
+  const loc = makeLoc({
+    name: 'Bellhaven of Saline',
+    administrator: 'Dale Green',
+    phone: '(614) 868-2766',
+  });
+  const acc = makeAcc({
+    account_id: 'ACC_SALINE',
+    name: 'Bellhaven of Saline',
+    parent_id: 'PARENT_BH',
+  });
+  const oldAdmin = {
+    contact_id: 'CON_OLD',
+    account_id: 'ACC_SALINE',
+    name: 'Carla Castellano',
+    title: 'Administrator',
+    email: '',
+    phone: '',
+    is_active: true,
+  };
+
+  const rec = reconcile({ locations: [loc], accounts: [BH_PARENT, acc], contacts: [oldAdmin] });
+  assert.equal(rec.clean_matches.length, 1);
+  assert.equal(rec.proposals.length, 1);
+  const prop = rec.proposals[0];
+  assert.equal(prop.category, 'SYNC_ADMINISTRATOR');
+  assert.equal(prop.operations.length, 2);
+  assert.equal(prop.operations[0].type, 'PATCH_CONTACT');
+  assert.equal(prop.operations[0].payload.is_active, false);
+  assert.equal(prop.operations[1].type, 'CREATE_CONTACT');
+  assert.equal(prop.operations[1].payload.name, 'Dale Green');
+
+  const contactsDb = [oldAdmin];
+  const mockCrm = {
+    updateContact: async (id, payload) => {
+      const target = contactsDb.find((c) => c.contact_id === id);
+      Object.assign(target, payload);
+      return target;
+    },
+    createContact: async (payload) => {
+      const created = { contact_id: 'CON_NEW', ...payload };
+      contactsDb.push(created);
+      return created;
+    },
+  };
+
+  await applyProposal(prop, mockCrm);
+  assert.equal(oldAdmin.is_active, false);
+  assert.equal(contactsDb.length, 2);
+
+  const recAfter = reconcile({ locations: [loc], accounts: [BH_PARENT, acc], contacts: contactsDb });
+  assert.equal(recAfter.proposals.length, 0);
+  assert.equal(recAfter.clean_matches.length, 1);
 });

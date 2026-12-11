@@ -79,4 +79,12 @@ export class CrmClient {
   async updateAccount(accountId, payload) {
     return this.request('PATCH', `/accounts/${encodeURIComponent(accountId)}`, payload);
   }
+
+  async createContact(payload) {
+    return this.request('POST', '/contacts', payload);
+  }
+
+  async updateContact(contactId, payload) {
+    return this.request('PATCH', `/contacts/${encodeURIComponent(contactId)}`, payload);
+  }
 }
